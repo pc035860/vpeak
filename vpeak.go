@@ -7,7 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -29,19 +32,7 @@ const (
 
 var (
 	narratorMap = map[string]string{
-		"f1": "Japanese Female 1",
-		"f2": "Japanese Female 2",
-		"f3": "Japanese Female 3",
-		"m1": "Japanese Male 1",
-		"m2": "Japanese Male 2",
-		"m3": "Japanese Male 3",
-		"c":  "Japanese Female Child",
-	}
-	emotionMap = map[string]string{
-		"happy": "happy=100",
-		"fun":   "fun=100",
-		"angry": "angry=100",
-		"sad":   "sad=100",
+		"karin": "夏色花梨",
 	}
 )
 
@@ -49,8 +40,17 @@ var (
 type Options struct {
 	Narrator string
 	Emotion  string
+	// Emotions allows specifying multiple emotions with strengths (0-100),
+	// e.g., {"whisper":50, "contempt":20}. If empty and Emotion is provided,
+	// Emotion will be used as a single emotion with default strength 100 unless
+	// it already contains an explicit strength in the form name=value.
+	Emotions map[string]int
+	// Optional prosody controls
+	Speed *int // 50 - 200 (if supported by Voicepeak CLI)
+	Pitch *int // -300 - 300 (if supported by Voicepeak CLI)
 	Output   string
 	Silent   bool
+	Debug    bool
 }
 
 // GenerateSpeech generates speech audio from the given text and options
@@ -59,6 +59,10 @@ func GenerateSpeech(text string, opts Options) error {
 	output := opts.Output
 	if output == "" {
 		output = WavName
+	}
+
+	if opts.Debug {
+		log.Printf("voicepeak command: %s %s", VoicepeakPath, joinArgsForLog(options))
 	}
 
 	cmd1 := vpCmd(options)
@@ -153,16 +157,24 @@ func convertWavExt(filename string) string {
 func buildOptions(text string, opts Options) []string {
 	options := []string{"-s", text}
 
-	if narrator, ok := narratorMap[opts.Narrator]; ok {
-		options = append([]string{"--narrator", narrator}, options...)
-	} else if opts.Narrator != "" {
-		log.Fatalf("Invalid narrator option: %s", opts.Narrator)
+	// Resolve narrator: default to 夏色花梨, apply alias if provided
+	resolvedNarrator := resolveNarratorName(opts.Narrator)
+	if resolvedNarrator != "" {
+		options = append([]string{"--narrator", resolvedNarrator}, options...)
 	}
 
-	if emotion, ok := emotionMap[opts.Emotion]; ok {
-		options = append([]string{"--emotion", emotion}, options...)
-	} else if opts.Emotion != "" {
-		log.Fatalf("Invalid emotion option: %s", opts.Emotion)
+	// Build emotion CSV once if provided (supports multiple emotions)
+	emotionCSV := buildEmotionCSV(opts)
+	if emotionCSV != "" {
+		options = append(options, "--emotion", emotionCSV)
+	}
+
+	// Optional speed/pitch
+	if opts.Speed != nil {
+		options = append(options, "--speed", strconv.Itoa(*opts.Speed))
+	}
+	if opts.Pitch != nil {
+		options = append(options, "--pitch", strconv.Itoa(*opts.Pitch))
 	}
 
 	if opts.Output != "" {
@@ -172,10 +184,182 @@ func buildOptions(text string, opts Options) []string {
 	return options
 }
 
+// buildEmotionCSV converts Options.Emotions (or legacy Options.Emotion) into
+// a Voicepeak-compatible emotion CSV string: "name1=V1,name2=V2".
+func buildEmotionCSV(opts Options) string {
+	// Merge inputs without aliasing; use official names as provided
+	canonical := normalizeEmotions(opts)
+	if len(canonical) > 0 {
+		// Fetch supported emotions for the resolved narrator and zero-fill others
+		resolvedNarrator := resolveNarratorName(opts.Narrator)
+		supported := getSupportedEmotions(resolvedNarrator)
+		if len(supported) == 0 {
+			// Fallback to a common set when CLI listing is unavailable
+			supported = []string{"sasayaki", "sagesumi", "nageki", "buchigire", "hightension"}
+		}
+		// Build final map from supported only
+		final := make(map[string]int, len(supported))
+		for _, name := range supported {
+			if v, ok := canonical[name]; ok {
+				final[name] = v
+			} else {
+				final[name] = 0
+			}
+		}
+
+		names := make([]string, 0, len(final))
+		for name := range final {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		parts := make([]string, 0, len(names))
+		for _, name := range names {
+			parts = append(parts, fmt.Sprintf("%s=%d", name, final[name]))
+		}
+		return strings.Join(parts, ",")
+	}
+
+	// Fallback to legacy behavior
+	if strings.TrimSpace(opts.Emotion) == "" {
+		return ""
+	}
+	em := strings.TrimSpace(opts.Emotion)
+	if strings.Contains(em, "=") {
+		return em
+	}
+	return fmt.Sprintf("%s=%d", em, 100)
+}
+
+// normalizeEmotions merges legacy and new emotion inputs without aliasing.
+func normalizeEmotions(opts Options) map[string]int {
+	if len(opts.Emotions) == 0 && strings.TrimSpace(opts.Emotion) == "" {
+		return nil
+	}
+
+	result := make(map[string]int)
+
+	// from new map (keep names as provided)
+	for k, v := range opts.Emotions {
+		name := strings.TrimSpace(k)
+		if name == "" {
+			continue
+		}
+		if v < 0 {
+			v = 0
+		}
+		if v > 100 {
+			v = 100
+		}
+		result[name] = v
+	}
+
+	// from legacy string (supports csv)
+	if s := strings.TrimSpace(opts.Emotion); s != "" {
+		parts := strings.Split(s, ",")
+		for _, p := range parts {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
+			}
+			name := p
+			val := 100
+			if i := strings.Index(p, "="); i >= 0 {
+				name = strings.TrimSpace(p[:i])
+				raw := strings.TrimSpace(p[i+1:])
+				if raw != "" {
+					if n, err := strconv.Atoi(raw); err == nil {
+						val = n
+					}
+				}
+			}
+			if name == "" {
+				continue
+			}
+			if val < 0 {
+				val = 0
+			}
+			if val > 100 {
+				val = 100
+			}
+			result[name] = val
+		}
+	}
+
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
 func readTextFile(filePath string) (string, error) {
 	content, err := ioutil.ReadFile(filePath)
 	if err != nil {
 		return "", err
 	}
 	return string(content), nil
+}
+
+// zeroFillWithList ensures that all names in the provided list exist in the map with at least 0.
+func zeroFillWithList(m map[string]int, list []string) {
+	for _, name := range list {
+		if _, ok := m[name]; !ok {
+			m[name] = 0
+		}
+	}
+}
+
+// resolveNarratorName applies alias mapping and default.
+func resolveNarratorName(input string) string {
+	name := strings.TrimSpace(input)
+	if name == "" {
+		return "夏色花梨"
+	}
+	if mapped, ok := narratorMap[strings.ToLower(name)]; ok {
+		return mapped
+	}
+	return name
+}
+
+// getSupportedEmotions calls voicepeak --list-emotion <narrator> and returns the list of emotion names.
+func getSupportedEmotions(narrator string) []string {
+	if narrator == "" {
+		return nil
+	}
+	cmd := exec.Command(VoicepeakPath, "--list-emotion", narrator)
+	// Read only stdout to avoid debug noise from stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(string(out), "\n")
+	var res []string
+	validName := regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+	for _, ln := range lines {
+		ln = strings.TrimSpace(ln)
+		if ln == "" {
+			continue
+		}
+		if validName.MatchString(ln) {
+			res = append(res, ln)
+		}
+	}
+	return res
+}
+
+// joinArgsForLog formats command-line arguments for readable debug output.
+// It adds quotes if necessary and escapes inner quotes.
+func joinArgsForLog(args []string) string {
+	quoted := make([]string, 0, len(args))
+	for _, a := range args {
+		needsQuote := strings.ContainsAny(a, " \t\n\"'=")
+		if needsQuote {
+			// escape existing double quotes and backslashes
+			escaped := strings.ReplaceAll(a, "\\", "\\\\")
+			escaped = strings.ReplaceAll(escaped, "\"", "\\\"")
+			quoted = append(quoted, "\""+escaped+"\"")
+		} else {
+			quoted = append(quoted, a)
+		}
+	}
+	return strings.Join(quoted, " ")
 }

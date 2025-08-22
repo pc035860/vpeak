@@ -31,30 +31,33 @@ This will download, build, and install the vpeak binary to your $GOBIN directory
 
 ### Usage
 
-Execute the following command to have VOICEPEAK speak the string passed as an argument:
+Execute the following command to have VOICEPEAK speak the string passed as an argument (default narrator: 夏色花梨):
 
 ```sh
-# # not option specfied (narrator: Japanese Female Child, emotion: natural)
-vpeak こんにちは！
+# Basic (default narrator: 夏色花梨)
+vpeak -e "sasayaki=50" "こんにちは"
 
-# option (narrator: Japanese Female 1, emotion: happy)
-vpeak -n f1 -e happy "こんにちは"
+# Specify narrator by alias
+vpeak -n karin -e "sasayaki=50,sagesumi=20" "こんにちは"
 
-# option (narrator: Japanese Female 1, emotion: happy, output path: ./hello.wav)
-# (An audio file will only be generated if the output option is specified, and it will be saved at the designated location.)
-vpeak -n f1 -e happy -o ./hello.wav "こんにちは"
+# Output to file
+vpeak -e "sasayaki=100" -o ./hello.wav "こんにちは"
+
+# Control speed/pitch (see ranges below)
+vpeak -e "sasayaki=80" --speed 120 --pitch -50 "こんにちは"
+
+# Debug: print the full voicepeak command before execution
+vpeak --debug -e "sasayaki=100" "こんにちは"
 ```
 
 Converts all text files(`.txt`) in the directory specified by the `-d` option to audio files (`.wav`).
 
 ```sh
+# Process all .txt under a directory (default narrator: 夏色花梨)
 vpeak -d your-dir
 
-# option (narrator: Japanese Female 1, emotion: happy)
-vpeak -n f1 -e happy -d your-dir
-
-# option (narrator: Japanese Female 1, emotion: happy, output dir: your-dir-2)
-vpeak -n f1 -e happy -o your-dir-2 -d your-dir
+# With emotions and output directory override
+vpeak -n karin -e "sasayaki=50,sagesumi=20" -o your-dir-2 -d your-dir
 ```
 
 ### Silent mode
@@ -75,6 +78,16 @@ Run the `help` command for more information.
 
 ```
 vpeak -h
+```
+
+### Listing voices and emotions
+
+```sh
+# List available narrators from VOICEPEAK
+vpeak --list-narrators
+
+# List emotions for a narrator (defaults to 夏色花梨 if -n omitted)
+vpeak --list-emotions -n "夏色花梨"
 ```
 
 ---
@@ -114,11 +127,19 @@ import (
 
 func main() {
     text := "こんにちは"
+    speed := 120
+    pitch := -50
     opts := vpeak.Options{
-        Narrator: "f1",       // Narrator option (e.g., "f1", "m1")
-        Emotion:  "happy",    // Emotion option (e.g., "happy", "sad")
-        Output:   "hello.wav",// Output file path
-        Silent:   false,      // Silent mode (true or false)
+        Narrator: "夏色花梨",            // Or alias via CLI: -n karin
+        Emotions: map[string]int{        // Official emotion names from VOICEPEAK
+            "sasayaki": 80,
+            "sagesumi": 20,
+        },
+        Speed:   &speed,                 // 50..200
+        Pitch:   &pitch,                 // -300..300
+        Output:  "hello.wav",
+        Silent:  false,
+        Debug:   false,
     }
 
     if err := vpeak.GenerateSpeech(text, opts); err != nil {
@@ -131,22 +152,18 @@ func main() {
 
 ### Options
 
-- `Narrator`: Choose the narrator's voice. Available options:
-  - `f1`: Japanese Female 1
-  - `f2`: Japanese Female 2
-  - `f3`: Japanese Female 3
-  - `m1`: Japanese Male 1
-  - `m2`: Japanese Male 2
-  - `m3`: Japanese Male 3
-  - `c`:  Japanese Female Child
-- `Emotion`: Choose the emotion. Available options:
-  - `happy`
-  - `fun`
-  - `angry`
-  - `sad`
-  - If no option is specified, it will be `natural`.
-- `Output`: Specify the output file path. If not set, defaults to `output.wav`.
-- `Silent`: Set to `true` to disable voice playback.
+- `-n, --narrator`: Narrator name. Default: `夏色花梨`. Alias: `karin`.
+- `-e, --emotion`: Emotion expression(s). Accepts a CSV like `name=val,name2=val2` and can be repeated.
+  - Only emotions supported by the narrator are sent; unspecified supported ones are set to 0.
+  - Example: `-e "sasayaki=50,sagesumi=20"` or `-e sasayaki=50 -e sagesumi=20`.
+- `--speed`: 50..200
+- `--pitch`: -300..300
+- `-o, --out`: Output file path (or output directory in `-d` mode). If not set, defaults to `output.wav`.
+- `-d`: Process all `.txt` files under a directory.
+- `--silent`: Disable playback; never auto-delete output files.
+- `--debug`: Print the full `voicepeak` command before execution.
+- `--list-narrators`: Print `voicepeak --list-narrator` and exit.
+- `--list-emotions`: Print `voicepeak --list-emotion <narrator>` and exit (uses `-n` or default narrator).
 
 ### Processing Text Files in a Directory
 
