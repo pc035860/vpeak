@@ -24,7 +24,7 @@ You may need to manually delete the files after playback if you don't want them 
 To install `vpeak` as a CLI tool, run the following command:
 
 ```sh
-go install github.com/shinshin86/vpeak/cmd/vpeak@latest
+go install github.com/pc035860/vpeak/cmd/vpeak@natsuki-karin
 ```
 
 This will download, build, and install the vpeak binary to your $GOBIN directory (usually $HOME/go/bin).
@@ -100,7 +100,7 @@ You can also use `vpeak` as a Go library in your own applications.
 To install the library, run:
 
 ```sh
-go get github.com/shinshin86/vpeak@latest
+go get github.com/pc035860/vpeak@natsuki-karin
 ```
 
 ### Importing the Library
@@ -108,7 +108,7 @@ go get github.com/shinshin86/vpeak@latest
 In your Go code, import the `vpeak` package:
 
 ```go
-import "github.com/shinshin86/vpeak"
+import "github.com/pc035860/vpeak"
 ```
 
 ### Example Usage
@@ -122,7 +122,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/shinshin86/vpeak"
+    "github.com/pc035860/vpeak"
 )
 
 func main() {
@@ -176,7 +176,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/shinshin86/vpeak"
+    "github.com/pc035860/vpeak"
 )
 
 func main() {
